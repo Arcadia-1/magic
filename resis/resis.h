@@ -59,6 +59,7 @@ typedef struct resdevterm
 {
      struct resdevterm	*rdt_next;	/* next connected device in the list */
      Tile		*rdt_tile;	/* the tile of the device */
+     Tile		*rdt_window;	/* terminal window covered by the key tile */
      int		 rdt_term;	/* terminal number, or -1 for substrate */
 } resDevTerm;
 

@@ -385,12 +385,28 @@ ResEachTile(tile, devNodeTable)
 	     * is inverted, and its center is clamped to the current tile.
 	     */
 	    devtile = resdevRec->rdt_tile;
-	    xj = (MAX(LEFT(tile), LEFT(devtile)) +
+	    if (resdevRec->rdt_window)
+	    {
+		/* The key tile covers the whole terminal window.
+		 * Place the breakpoint inside its overlap with the
+		 * matched device part, even at negative coordinates.
+		 */
+		Tile *w = resdevRec->rdt_window;
+		int x = MAX(LEFT(w), LEFT(devtile));
+		int y = MAX(BOTTOM(w), BOTTOM(devtile));
+
+		xj = x + (MIN(RIGHT(w), RIGHT(devtile)) - x) / 2;
+		yj = y + (MIN(TOP(w), TOP(devtile)) - y) / 2;
+	    }
+	    else
+	    {
+		xj = (MAX(LEFT(tile), LEFT(devtile)) +
 			MIN(RIGHT(tile), RIGHT(devtile))) / 2;
-	    yj = (MAX(BOTTOM(tile), BOTTOM(devtile)) +
+		yj = (MAX(BOTTOM(tile), BOTTOM(devtile)) +
 			MIN(TOP(tile), TOP(devtile))) / 2;
-	    xj = MAX(LEFT(tile), MIN(RIGHT(tile), xj));
-	    yj = MAX(BOTTOM(tile), MIN(TOP(tile), yj));
+		xj = MAX(LEFT(tile), MIN(RIGHT(tile), xj));
+		yj = MAX(BOTTOM(tile), MIN(TOP(tile), yj));
+	    }
 	    if (resdevRec->rdt_term == -1)	/* Substrate */
 	    {
 		ResNewSubDevice(tile, resdevRec->rdt_tile, xj, yj,

@@ -909,6 +909,7 @@ typedef struct
 {
     HashTable	*rdta_table;	/* Table of terminal tiles (devNodeTable) */
     Tile	*rdta_devTile;	/* Device tile */
+    Tile	*rdta_window;	/* Optional terminal window under a conductor */
     int		 rdta_term;	/* Terminal number, or -1 for substrate */
 
     bool	 rdta_found;    /* Did the initial search find a terminal? */
@@ -948,6 +949,7 @@ resRecordDevTerm(
     resdevRec = (resDevTerm *)mallocMagic(sizeof(resDevTerm));
     resdevRec->rdt_term = dtarg->rdta_term;
     resdevRec->rdt_tile = dtarg->rdta_devTile;
+    resdevRec->rdt_window = dtarg->rdta_window;
     resdevRec->rdt_next = (resDevTerm *)HashGetValue(he);
     HashSetValue(he, (char *)resdevRec);
     return 0;
@@ -966,6 +968,53 @@ typedef struct
     Tile            *part, *matchedPart, *terminal;
     bool             edges;
 } resTermSearch;
+
+/* A non-contact window with no sheet class may connect directly to
+ * a resistive plane by overlap.  The resistance walk visits the
+ * conductor, not the window.  Require a single other plane and a
+ * single connected tile enclosing the whole window.  Ambiguous or
+ * unconnected windows keep their original terminal registration.
+ */
+static Tile *
+resWindowConductor(resTermSearch *search)
+{
+    Tile *window = search->terminal, *tile;
+    TileType t = TiGetType(window), other;
+    TileTypeBitMask mask;
+    PlaneMask planes;
+    Rect wr, tr;
+    Point center;
+    int p;
+
+    if (search->edges || DBIsContact(t) ||
+	    ExtCurStyle->exts_typeToResistClass[t] >= 0)
+	return NULL;
+    TTMaskSetOnlyType(&mask, t);
+    if (!TTMaskEqual(&mask, search->mask)) return NULL;
+
+    planes = DBAllConnPlanes[t];
+    for (p = PL_TECHDEPBASE; p < DBNumPlanes; p++)
+	if (PlaneMaskHasPlane(planes, p)) break;
+    if (p == DBNumPlanes || planes != PlaneNumToMaskBit(p) ||
+	    p == DBPlane(TiGetType(search->matchedPart)))
+	return NULL;
+
+    TiToRect(window, &wr);
+    center.p_x = wr.r_xbot + (wr.r_xtop - wr.r_xbot) / 2;
+    center.p_y = wr.r_ybot + (wr.r_ytop - wr.r_ybot) / 2;
+    tile = PlaneGetHint(search->def->cd_planes[p]);
+    GOTOPOINT(tile, &center);
+    if (IsSplit(tile) || TiGetClient(tile) == CLIENTDEFAULT) return NULL;
+    other = TiGetType(tile);
+    if (other == TT_SPACE || DBIsContact(other) ||
+	    !DBConnectsTo(t, other) ||
+	    !TTMaskHasType(&ExtCurStyle->exts_nodeConn[t], other) ||
+	    TTMaskHasType(&ExtCurStyle->exts_deviceMask, other) ||
+	    ExtCurStyle->exts_sheetResist[other] <= 0)
+	return NULL;
+    TiToRect(tile, &tr);
+    return GEO_SURROUND(&tr, &wr) ? tile : NULL;
+}
 
 static int
 resCheckDevTerm(Tile *tile, TileType dinfo, ClientData clientdata)
@@ -1113,7 +1162,7 @@ ResPreProcessDevices(TileList, DeviceList, Def, devNodeTable)
 	    int 	i;
 	    PlaneMask	pmask;
 	    TileTypeBitMask termMask, subMask;
-	    resDevTermArg dtarg;
+	    resDevTermArg dtarg = {0};
 
 	    tstruct->ri_status |= RES_TILE_MARK;
 	    dtarg.rdta_table = devNodeTable;
@@ -1190,8 +1239,17 @@ ResPreProcessDevices(TileList, DeviceList, Def, devNodeTable)
 			if (search.terminal)
 			{
 			    resDevTermArg hit = dtarg;
+			    Tile *key = search.terminal;
+			    Tile *conductor = (i == 0) ?
+				    resWindowConductor(&search) : NULL;
+
 			    hit.rdta_devTile = search.matchedPart;
-			    resRecordDevTerm(search.terminal, 0, (ClientData)&hit);
+			    if (conductor)
+			    {
+				hit.rdta_window = key;
+				key = conductor;
+			    }
+			    resRecordDevTerm(key, 0, (ClientData)&hit);
 			}
 		    }
 		}
