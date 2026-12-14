@@ -1408,7 +1408,7 @@ ResExtractNet(node, resisdata, cellname)
     int			resMakeDevFunc();
     int			resExpandDevFunc();
     int			result;
-    HashTable		DevNodeTable;
+    HashTable		DevNodeTable, seenDevices;
     HashSearch		hs;
     HashEntry		*he;
     ResNodePart		*part;
@@ -1554,12 +1554,20 @@ ResExtractNet(node, resisdata, cellname)
     TTMaskZero(&ResTermTypesBitMask);
     TTMaskZero(&ResSubTypesBitMask);
 
-    /* Add devices to ResUse from list in node */
+    /* node->devices has one entry per terminal.  Build the layout record
+     * once per device on this net, or a second record can take ownership
+     * of the first tile while the other tiles still point to the first
+     * record.  Keep the terminal list intact for connection fixup.
+     */
     DevTiles = NULL;
+    HashInit(&seenDevices, HT_DEFAULTSIZE, HT_WORDKEYS);
     for (tptr = node->devices; tptr; tptr = tptr->nextDev)
     {
 	int i;
 	ExtDevice *devptr;
+
+	he = HashFind(&seenDevices, (const char *)tptr->thisDev);
+	if (HashGetValue(he) != NULL) continue;
 
 	thisDev = (ResDevTile *)mallocMagic(sizeof(ResDevTile));
 	thisDev->devptr = tptr->thisDev->rs_devptr;
@@ -1603,6 +1611,7 @@ ResExtractNet(node, resisdata, cellname)
 	}
 	thisDev->nextDev = DevTiles;
 	DevTiles = thisDev;
+	HashSetValue(he, thisDev);
 
 	/* Because resMakeDevFunc() may adjust the area to contain the
 	 * device, copy thisDev->area back into scx.scx_area
@@ -1627,6 +1636,7 @@ ResExtractNet(node, resisdata, cellname)
 	/* TT_SPACE should be removed from ResSubTypesBitMask */
 	TTMaskClearType(&ResSubTypesBitMask, TT_SPACE);
     }
+    HashKill(&seenDevices);
     DBReComputeBbox(ResUse->cu_def);
 
     /* To avoid issues with overlapping stacked contact types and	*/
