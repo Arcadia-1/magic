@@ -116,6 +116,29 @@ ResStartTile(tile, x, y)
     if (resCurrentNode == NULL) resCurrentNode = resptr;
 }
 
+/* A gate may be reached on its own tile or through a window covered
+ * by a different conductor.  Keep the device on its identifier tile,
+ * and place the breakpoint on the tile visited by the resistance walk.
+ */
+static void
+resGateBreak(Tile *tile, resDevice *dev, int x, int y)
+{
+    resNode *resptr;
+    tElement *tcell;
+
+    if (dev->rd_gate != NULL) return;
+
+    resptr = (resNode *)mallocMagic(sizeof(resNode));
+    dev->rd_gate = resptr;
+    tcell = (tElement *)mallocMagic(sizeof(tElement));
+    tcell->te_thist = dev;
+    tcell->te_nextt = NULL;
+    InitializeResNode(resptr, x, y, RES_NODE_JUNCTION);
+    resptr->rn_te = tcell;
+    ResAddToQueue(resptr, &ResNodeQueue);
+    ResNewBreak(resptr, tile, x, y, NULL);
+}
+
 /*
  *--------------------------------------------------------------------------
  *
@@ -145,12 +168,10 @@ ResEachTile(tile, devNodeTable)
     HashTable	*devNodeTable;		/* Table of tiles connected to devices */
 {
     Tile 	*tp;
-    resNode	*resptr;
     cElement	*ce;
     TileType	t1, t2;
     int		xj, yj, i;
     bool	merged;
-    tElement	*tcell;
     resInfo	*tstructs = (resInfo *)TiGetClientPTR(tile);
     ExtDevice   *devptr;
     int		sides;
@@ -190,25 +211,9 @@ ResEachTile(tile, devNodeTable)
 	 */
 
 	if (tstructs->ri_status & RES_TILE_DEV)
- 	{
-	    if (tstructs->deviceList->rd_gate == NULL)
-	    {
-		int x = (LEFT(tile) + RIGHT(tile)) >> 1;
-		int y = (TOP(tile) + BOTTOM(tile)) >> 1;
-
-		resptr = (resNode *) mallocMagic((unsigned)(sizeof(resNode)));
-		tstructs->deviceList->rd_gate = resptr;
-		tcell = (tElement *) mallocMagic((unsigned)(sizeof(tElement)));
-		tcell->te_thist = tstructs->deviceList;
-		tcell->te_nextt = NULL;
-
-		InitializeResNode(resptr, x, y, RES_NODE_JUNCTION);
-		resptr->rn_te = tcell;
-		ResAddToQueue(resptr, &ResNodeQueue);
-		ResNewBreak(resptr, tile, resptr->rn_loc.p_x,
-		     			resptr->rn_loc.p_y, NULL);
-	    }
-	}
+	    resGateBreak(tile, tstructs->deviceList,
+		    (LEFT(tile) + RIGHT(tile)) >> 1,
+		    (TOP(tile) + BOTTOM(tile)) >> 1);
     }
 
     /* Process all the contact points */
@@ -387,7 +392,7 @@ ResEachTile(tile, devNodeTable)
 	    devtile = resdevRec->rdt_tile;
 	    if (resdevRec->rdt_window)
 	    {
-		/* The key tile covers the whole terminal window.
+		/* The key tile contains the window breakpoint.
 		 * Place the breakpoint inside its overlap with the
 		 * matched device part, even at negative coordinates.
 		 */
@@ -407,7 +412,12 @@ ResEachTile(tile, devNodeTable)
 		xj = MAX(LEFT(tile), MIN(RIGHT(tile), xj));
 		yj = MAX(BOTTOM(tile), MIN(TOP(tile), yj));
 	    }
-	    if (resdevRec->rdt_term == -1)	/* Substrate */
+	    if (resdevRec->rdt_term == RES_TERM_GATE)
+	    {
+		resInfo *owner = (resInfo *)TiGetClientPTR(devtile);
+		resGateBreak(tile, owner->deviceList, xj, yj);
+	    }
+	    else if (resdevRec->rdt_term == RES_TERM_SUBS)
 	    {
 		ResNewSubDevice(tile, resdevRec->rdt_tile, xj, yj,
 				OTHERPLANE, &ResNodeQueue);

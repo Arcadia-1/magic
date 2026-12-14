@@ -1572,6 +1572,10 @@ ResExtractNet(node, resisdata, cellname)
 	thisDev = (ResDevTile *)mallocMagic(sizeof(ResDevTile));
 	thisDev->devptr = tptr->thisDev->rs_devptr;
 	thisDev->type = tptr->thisDev->rs_ttype;
+	/* A tied terminal may precede the gate in node->devices. */
+	thisDev->gateNet = (tptr->thisDev->rs_terms != NULL &&
+		tptr->thisDev->rs_nterms > RT_GATE &&
+		tptr->thisDev->rs_terms[RT_GATE] == node);
 	thisDev->overlap = 0;
 	scx.scx_area.r_ll.p_x = tptr->thisDev->location.p_x;
 	scx.scx_area.r_ll.p_y = tptr->thisDev->location.p_y;
@@ -1730,7 +1734,8 @@ ResExtractNet(node, resisdata, cellname)
 	    Tile *tp;
 	    tp = (Tile *)he->h_key.h_ptr;
 	    TxError("Error:  %s tile at (%d %d) not visited!\n",
-			(resdevList->rdt_term < 0) ? "Substrate" : "Terminal",
+			(resdevList->rdt_term == RES_TERM_SUBS) ? "Substrate" :
+			(resdevList->rdt_term == RES_TERM_GATE) ? "Gate" : "Terminal",
 			tp->ti_ll.p_x, tp->ti_ll.p_y);
 
 	    while (resdevList)

@@ -59,9 +59,12 @@ typedef struct resdevterm
 {
      struct resdevterm	*rdt_next;	/* next connected device in the list */
      Tile		*rdt_tile;	/* the tile of the device */
-     Tile		*rdt_window;	/* terminal window covered by the key tile */
-     int		 rdt_term;	/* terminal number, or -1 for substrate */
+     Tile		*rdt_window;	/* terminal window centered on the key tile */
+     int		 rdt_term;	/* SD index, RES_TERM_SUBS, or RES_TERM_GATE */
 } resDevTerm;
+
+#define RES_TERM_SUBS	(-1)
+#define RES_TERM_GATE	(-2)
 
 /* Indexes of device terminals.  Devices may have any number of
  * terminals.  The "gate" is the device's identifying type (for a FET,
@@ -280,6 +283,7 @@ typedef struct resdevtile
      ExtDevice		*devptr;
      int		perim;
      int		overlap;
+     bool		gateNet;	/* Identifier terminal is on this net */
 } ResDevTile;
 
 /*
