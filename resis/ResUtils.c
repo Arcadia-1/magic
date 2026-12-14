@@ -533,6 +533,7 @@ ResAddDevPlumbing(
     for (i = 0; i != nterms; i++) resDev->rd_terminals[i] = (resNode *) NULL;
 
     resDev->rd_tile = tile;
+    TiToRect(tile, &resDev->rd_bounds);
     resDev->rd_devptr = devptr;
     resDev->rd_inside.r_ll.p_x = LEFT(tile);
     resDev->rd_inside.r_ll.p_y = BOTTOM(tile);
@@ -566,6 +567,8 @@ ResAddDevPlumbing(
        	resInfo   *re0;
 
 	tp1 = (Tile *)STACKPOP(resDevStack);
+	TiToRect(tp1, &r);
+	GeoInclude(&r, &resDev->rd_bounds);
 	if (IsSplit(tp1))
 	{
 	    t1 = SplitRightType(tp1);
@@ -907,6 +910,8 @@ typedef struct
     HashTable	*rdta_table;	/* Table of terminal tiles (devNodeTable) */
     Tile	*rdta_devTile;	/* Device tile */
     int		 rdta_term;	/* Terminal number, or -1 for substrate */
+
+    bool	 rdta_found;    /* Did the initial search find a terminal? */
 } resDevTermArg;
 
 /*
@@ -938,12 +943,77 @@ resRecordDevTerm(
     resDevTerm *resdevRec;
     HashEntry *he;
 
+    dtarg->rdta_found = TRUE;
     he = HashFind(dtarg->rdta_table, (char *)tile);
     resdevRec = (resDevTerm *)mallocMagic(sizeof(resDevTerm));
     resdevRec->rdt_term = dtarg->rdta_term;
     resdevRec->rdt_tile = dtarg->rdta_devTile;
     resdevRec->rdt_next = (resDevTerm *)HashGetValue(he);
     HashSetValue(he, (char *)resdevRec);
+    return 0;
+}
+
+/* A cross-plane terminal can be on a different part of a multi-tile
+ * device.  Keep the original search for the common case.  On a miss,
+ * check actual device pieces, preferring overlaps to shared edges.
+ */
+typedef struct
+{
+    resDevice       *device;
+    CellDef         *def;
+    TileTypeBitMask *mask;
+    PlaneMask        planes;
+    Tile            *part, *matchedPart, *terminal;
+    bool             edges;
+} resTermSearch;
+
+static int
+resCheckDevTerm(Tile *tile, TileType dinfo, ClientData clientdata)
+{
+    resTermSearch *search = (resTermSearch *)clientdata;
+    Tile *part = search->part;
+
+    if (IsSplit(tile)) return 1;
+    if (search->edges)
+    {
+	int dx = MIN(RIGHT(tile), RIGHT(part)) - MAX(LEFT(tile), LEFT(part));
+	int dy = MIN(TOP(tile), TOP(part)) - MAX(BOTTOM(tile), BOTTOM(part));
+
+	/* Reject corner touches and gaps. */
+	if (!((dx == 0 && dy > 0) || (dy == 0 && dx > 0))) return 0;
+    }
+
+    /* Never bridge distinct terminal tiles through one device node. */
+    if (search->terminal && search->terminal != tile)
+	return 1;
+    search->terminal = tile;
+    search->matchedPart = part;
+    return 0;
+}
+
+static int
+resSearchDevPart(Tile *tile, TileType dinfo, ClientData clientdata)
+{
+    resTermSearch *search = (resTermSearch *)clientdata;
+    resInfo *ri = (resInfo *)TiGetClientPTR(tile);
+    Rect area;
+    int p;
+
+    /* Holes in the bounds and other devices cannot supply terminals. */
+    if (TiGetClient(tile) == CLIENTDEFAULT || ri->deviceList != search->device)
+	return 0;
+    /* Only rectangular parts supply fallback breakpoints.  Other
+     * pieces of this same device may still be usable. */
+    if (IsSplit(tile)) return 0;
+    TiToRect(tile, &area);
+    if (search->edges)
+	GEO_EXPAND(&area, 1, &area);
+    search->part = tile;
+    for (p = PL_TECHDEPBASE; p < DBNumPlanes; p++)
+	if (PlaneMaskHasPlane(search->planes, p))
+	    if (DBSrPaintArea((Tile *)NULL, search->def->cd_planes[p],
+		    &area, search->mask, resCheckDevTerm, clientdata))
+		return 1;
     return 0;
 }
 
@@ -1085,11 +1155,45 @@ ResPreProcessDevices(TileList, DeviceList, Def, devNodeTable)
 		{
 		    /* Record terminal tiles if they exist */
 		    dtarg.rdta_term = i;
+		    dtarg.rdta_found = FALSE;
 		    for (pNum = PL_TECHDEPBASE; pNum < DBNumPlanes; pNum++)
 			if (PlaneMaskHasPlane(pmask, pNum))
 			    DBSrPaintArea((Tile *)NULL, Def->cd_planes[pNum],
 				    &TileList->area, &termMask, resRecordDevTerm,
 				    (ClientData)&dtarg);
+
+		    /* Some PDKs describe bipolar devices as msubcircuits.
+		     * Limit the fallback to two distinct terminal masks. */
+		    if (!dtarg.rdta_found && devptr->exts_deviceSDCount == 2 &&
+			    devptr->exts_deviceClass == DEV_MSUBCKT &&
+			    !TTMaskIsZero(&devptr->exts_deviceSDTypes[1]) &&
+			    !TTMaskIntersect(&devptr->exts_deviceSDTypes[0],
+				&devptr->exts_deviceSDTypes[1]))
+		    {
+			resTermSearch search = {rd, Def, &termMask, pmask,
+				NULL, NULL, NULL, FALSE};
+			int pass;
+
+			for (pass = 0; pass < 2 && !search.terminal; pass++)
+			{
+			    search.edges = (pass != 0);
+			    if (DBSrPaintArea((Tile *)NULL,
+				    Def->cd_planes[DBPlane(tt)], &rd->rd_bounds,
+				    &ExtCurStyle->exts_deviceConn[tt],
+				    resSearchDevPart, (ClientData)&search))
+			    {
+				/* Ambiguous terminal or interrupted search. */
+				search.terminal = NULL;
+				break;
+			    }
+			}
+			if (search.terminal)
+			{
+			    resDevTermArg hit = dtarg;
+			    hit.rdta_devTile = search.matchedPart;
+			    resRecordDevTerm(search.terminal, 0, (ClientData)&hit);
+			}
+		    }
 		}
 	    }
 	}

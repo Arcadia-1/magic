@@ -93,6 +93,7 @@ typedef struct device
      int		rd_width;
      int		rd_tiles;	/* number of tiles in device    */
      int		rd_devtype;	/* tiletype of device.		*/
+     Rect		rd_bounds;	/* limits for enumerating device tiles */
      Rect		rd_inside;	/* 1x1 rectangle inside device  */
      Tile	       *rd_tile;	/* pointer to a tile in device	*/
      ExtDevice	       *rd_devptr;	/* device extraction record	*/
